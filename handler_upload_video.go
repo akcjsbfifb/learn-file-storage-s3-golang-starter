@@ -6,7 +6,6 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"mime"
@@ -15,11 +14,9 @@ import (
 	"os/exec"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/bootdotdev/learn-file-storage-s3-golang-starter/internal/auth"
-	"github.com/bootdotdev/learn-file-storage-s3-golang-starter/internal/database"
 	"github.com/google/uuid"
 )
 
@@ -134,7 +131,7 @@ func (cfg *apiConfig) handlerUploadVideo(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	videoURL := fmt.Sprintf("%v,%v", cfg.s3Bucket, key)
+	videoURL := fmt.Sprintf("https://%v/%v", cfg.s3CfDistribution, key)
 
 	video.VideoURL = &videoURL
 	err = cfg.db.UpdateVideo(video)
@@ -143,13 +140,7 @@ func (cfg *apiConfig) handlerUploadVideo(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	presigned, err := cfg.dbVideoToSignedVideo(video)
-	if err != nil {
-		respondWithError(w, http.StatusUnauthorized, "couldnt generate presigned url", err)
-		return
-	}
-
-	respondWithJSON(w, http.StatusOK, presigned)
+	respondWithJSON(w, http.StatusOK, video)
 }
 
 func getVideoAspectRatio(filePath string) (string, error) {
@@ -203,41 +194,4 @@ func processVideoForFastStart(filepath string) (string, error) {
 	}
 
 	return processingFilePath, nil
-}
-
-func generatePresignedURL(s3Client *s3.Client, bucket, key string, expireTime time.Duration) (string, error) {
-	presignClient := s3.NewPresignClient(s3Client)
-
-	input := s3.GetObjectInput{
-		Bucket: &bucket,
-		Key:    &key,
-	}
-	presignReq, err := presignClient.PresignGetObject(context.Background(), &input, s3.WithPresignExpires(expireTime))
-	if err != nil {
-		return "", err
-	}
-
-	return presignReq.URL, nil
-}
-
-func (cfg *apiConfig) dbVideoToSignedVideo(video database.Video) (database.Video, error) {
-	if video.VideoURL == nil {
-		return video, nil
-	}
-	split := strings.Split(*video.VideoURL, ",")
-
-	if len(split) < 2 {
-		return database.Video{}, errors.New("couldnt find bucket and key")
-	}
-	bucket := split[0]
-	key := split[1]
-
-	presignedURL, err := generatePresignedURL(cfg.s3Client, bucket, key, time.Minute*5)
-	if err != nil {
-		return database.Video{}, errors.New("couldng generate presigned url")
-	}
-
-	video.VideoURL = &presignedURL
-
-	return video, nil
 }
